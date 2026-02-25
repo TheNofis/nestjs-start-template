@@ -1,0 +1,57 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider     = "prisma-client-js"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  DEFAULT
+  ADMIN
+  OWNER
+}
+
+// ==========================================
+// USERS
+// ==========================================
+
+model User {
+  id           String @id @default(uuid()) @db.Uuid
+  email        String @unique @db.VarChar(255)
+  passwordHash String @map("password_hash") @db.VarChar(255)
+
+  // Личные данные
+  firstName  String  @map("first_name") @db.VarChar(100)
+  lastName   String  @map("last_name") @db.VarChar(100)
+  middleName String? @map("middle_name") @db.VarChar(100)
+  avatarUrl  String? @map("avatar_url") @db.VarChar(500)
+
+  // Роль
+  role     UserRole @default(DEFAULT)
+  isActive Boolean  @default(true) @map("is_active")
+
+  // Метаданные
+  lastLoginAt DateTime? @map("last_login_at") @db.Timestamptz()
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([role])
+  @@index([email])
+  @@index([isActive])
+  @@index([deletedAt])
+  @@index([lastName, firstName])
+  @@map("users")
+}
