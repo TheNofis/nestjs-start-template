@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { Request } from "express";
+import { UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../decorators/roles.decorator";
 
 @Injectable()
@@ -13,12 +14,12 @@ export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const requiredPermissions = this.reflector.getAllAndOverride<string[]>(
+    const requiredRoles = this.reflector.getAllAndOverride<UserRole[]>(
       ROLES_KEY,
       [context.getHandler(), context.getClass()]
     );
 
-    if (!requiredPermissions || requiredPermissions.length === 0) return true;
+    if (!requiredRoles || requiredRoles.length === 0) return true;
 
     const request = context.switchToHttp().getRequest<Request>();
     const user: any = request.user;
@@ -27,8 +28,11 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException("User is not authenticated");
     }
 
-    // CRITICAL: TODO: implement roles guard
+    if (!requiredRoles.includes(user.role)) {
+      throw new ForbiddenException("User does not have required role");
+    }
 
     return true;
   }
 }
+

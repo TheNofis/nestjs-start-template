@@ -1,11 +1,9 @@
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 
-import * as session from "express-session";
-import { RedisStore } from "connect-redis";
 import * as passport from "passport";
+import * as cookieParser from "cookie-parser";
 
-import { RedisService } from "./infrastructure/database/redis/redis.service";
 import { ConfigService } from "@nestjs/config";
 import { ResponseService } from "./core/http/response.service";
 
@@ -20,7 +18,6 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const responseService = app.get(ResponseService);
-  const redisService = app.get(RedisService);
 
   app.setGlobalPrefix("api");
 
@@ -28,10 +25,11 @@ async function bootstrap() {
     .setTitle("MDL API")
     .setDescription("API документация MDL backend")
     .setVersion("1.0")
-    .addCookieAuth("connect.sid", {
-      type: "apiKey",
-      in: "cookie",
-      description: "Сессионная cookie, устанавливаемая при логине"
+    .addBearerAuth({
+      type: "http",
+      scheme: "bearer",
+      bearerFormat: "JWT",
+      description: "JWT access токен в формате Bearer"
     })
     .build();
 
@@ -41,7 +39,7 @@ async function bootstrap() {
   app.useGlobalInterceptors(new ResponseInterceptor(responseService));
   app.useGlobalFilters(new HttpExceptionFilter(responseService));
 
-  const redisStore = new RedisStore({ client: redisService.client });
+  app.use(cookieParser());
 
   // Enable CORS
   app.enableCors({
@@ -62,24 +60,7 @@ async function bootstrap() {
     })
   );
 
-  const isProduction = configService.get<boolean>("app.isProduction");
-  app.use(
-    session({
-      store: redisStore,
-      secret: configService.get<string>("auth.sessionSecret") as string,
-      resave: false,
-      saveUninitialized: false,
-      cookie: {
-        secure: isProduction,
-        maxAge: 3600000 * 24, // 24 hours
-        httpOnly: true,
-        sameSite: "none",
-        domain: ".thenofis.ru"
-      }
-    })
-  );
   app.use(passport.initialize());
-  app.use(passport.session());
 
   await app.listen(configService.get<number>("app.port") as number);
 }

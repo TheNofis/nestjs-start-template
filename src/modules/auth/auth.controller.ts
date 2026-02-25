@@ -1,21 +1,31 @@
-import { Controller, Post, Get, Req, UseGuards, Body } from "@nestjs/common";
+import {
+  Controller,
+  Post,
+  Get,
+  Req,
+  UseGuards,
+  Body,
+  Res
+} from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBody,
-  ApiCookieAuth,
+  ApiBearerAuth,
   ApiOkResponse,
   ApiOperation,
   ApiTags
 } from "@nestjs/swagger";
-import { Request } from "express";
+import { Request, Response } from "express";
 import { Roles } from "./decorators/roles.decorator";
 import { RolesGuard } from "./guards/roles.guard";
 import { UserRole } from "@prisma/client";
 import { AuthService } from "./auth.service";
-import { AuthenticatedGuard } from "./guards/authenticated.guard";
+import { JwtAuthGuard } from "./guards/jwt-auth.guard";
+import { ConfigService } from "@nestjs/config";
 
 import {
   RegisterResponseDto,
+  LoginResponseDto,
   SuccessResponseDto,
   UserDto,
   ChangePasswordDto,
@@ -24,12 +34,14 @@ import {
   RegisterDto,
   ResetPasswordDto
 } from "./dto";
-import { LocalAuthGuard } from "./guards/auth.guard";
 
 @ApiTags("auth")
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly configService: ConfigService
+  ) {}
 
   @ApiOperation({ summary: "Регистрация пользователя" })
   @ApiOkResponse({ type: RegisterResponseDto })
@@ -42,53 +54,57 @@ export class AuthController {
     body: RegisterDto
   ): Promise<RegisterResponseDto> {
     const user = await this.authService.register(body);
-    return { success: true, user };
+    return { success: true, user: user as any };
   }
 
   @Post("login")
   @ApiOperation({ summary: "Логин пользователя" })
   @ApiBody({ type: LoginDto })
   @ApiOkResponse({
-    type: SuccessResponseDto,
-    description: "Успешный вход. Сессионная cookie установлена."
+    type: LoginResponseDto,
+    description: "Успешный вход. Возвращается пользователь и access токен."
   })
-  @UseGuards(LocalAuthGuard)
-  login(@Req() req: Request): SuccessResponseDto & { user: Request["user"] } {
-    return { user: req.user, success: true };
+  async login(
+    @Body() body: LoginDto,
+    @Res({ passthrough: true }) res: Response
+  ): Promise<LoginResponseDto> {
+    const { user, tokens } = await this.authService.login(
+      body.email,
+      body.password
+    );
+
+    this.setRefreshTokenCookie(res, tokens.refreshToken);
+
+    return { user: user as any, accessToken: tokens.accessToken, success: true };
   }
 
-  @UseGuards(AuthenticatedGuard)
   @Post("logout")
-  @ApiCookieAuth()
   @ApiOperation({ summary: "Выход из системы" })
   @ApiOkResponse({ type: SuccessResponseDto })
-  logout(@Req() req: Request): Promise<SuccessResponseDto> {
-    return new Promise((resolve, reject) => {
-      req.logout(err => {
-        if (err) {
-          return reject(err);
-        }
-        req.session.destroy(destroyErr => {
-          if (destroyErr) {
-            return reject(destroyErr);
-          }
-          resolve({ success: true });
-        });
-      });
-    });
+  async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response
+  ): Promise<SuccessResponseDto> {
+    const refreshToken = req.cookies?.refresh_token ?? null;
+    await this.authService.logout(refreshToken);
+
+    this.clearRefreshTokenCookie(res);
+
+    return { success: true };
   }
 
   @Get("me")
-  @UseGuards(AuthenticatedGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @Roles(UserRole.DEFAULT, UserRole.ADMIN, UserRole.OWNER)
-  @ApiCookieAuth()
   @ApiOperation({ summary: "Текущий авторизованный пользователь" })
   @ApiOkResponse({ type: UserDto })
   me(@Req() req: Request) {
     return req.user || null;
   }
 
-  @UseGuards(AuthenticatedGuard)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @Post("change-password")
   async changePassword(
     @Req() req: Request,
@@ -102,6 +118,28 @@ export class AuthController {
       body.newPassword
     );
     return { success: true };
+  }
+
+  @Post("refresh")
+  @ApiOperation({ summary: "Обновление access токена по refresh токену" })
+  @ApiOkResponse({
+    type: LoginResponseDto,
+    description:
+      "Возвращает нового пользователя и новый access токен. Refresh токен ротируется и устанавливается в httpOnly cookie."
+  })
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response
+  ): Promise<LoginResponseDto> {
+    const refreshToken = req.cookies?.refresh_token;
+
+    const { user, tokens } = await this.authService.refreshTokens(
+      refreshToken
+    );
+
+    this.setRefreshTokenCookie(res, tokens.refreshToken);
+
+    return { user: user as any, accessToken: tokens.accessToken, success: true };
   }
 
   @Post("forgot-password")
@@ -120,5 +158,24 @@ export class AuthController {
   ): Promise<SuccessResponseDto> {
     await this.authService.resetPassword(body.token, body.newPassword);
     return { success: true };
+  }
+
+  private setRefreshTokenCookie(res: Response, refreshToken: string): void {
+    const isProduction = this.configService.get<boolean>("app.isProduction");
+
+    res.cookie("refresh_token", refreshToken, {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: "none",
+      path: "/",
+      domain: ".thenofis.ru"
+    });
+  }
+
+  private clearRefreshTokenCookie(res: Response): void {
+    res.clearCookie("refresh_token", {
+      path: "/",
+      domain: ".thenofis.ru"
+    });
   }
 }
